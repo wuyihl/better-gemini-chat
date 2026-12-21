@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Better Gemini Chat</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="popup">
+    <header class="header">
+      <div class="brand">
+        <img class="logo" src="../icons/icon48.png" alt="" width="24" height="24" />
+        <div>
+          <h1 class="title">Better Gemini Chat</h1>
+          <p class="subtitle">右侧问题快速定位导航</p>
+        </div>
+      </div>
+    </header>
+
+    <section class="card" aria-label="导航设置">
+      <label class="row">
+        <span class="row-text">
+          <span class="row-title">启用右侧导航</span>
+          <span class="row-desc">在 gemini.google.com 对话右侧显示定位条</span>
+        </span>
+        <input type="checkbox" class="switch" data-key="enabled" />
+      </label>
+
+      <label class="row">
+        <span class="row-text">
+          <span class="row-title">自动加载全部历史</span>
+          <span class="row-desc">打开长对话时自动拉取超过 10 条的历史提问</span>
+        </span>
+        <input type="checkbox" class="switch" data-key="autoLoadHistory" />
+      </label>
+
+      <label class="row">
+        <span class="row-text">
+          <span class="row-title">瞬间跳转</span>
+          <span class="row-desc">取消平滑滚动动画，点击问题直接定位</span>
+        </span>
+        <input type="checkbox" class="switch" data-key="instantJump" />
+      </label>
+
+      <label class="row">
+        <span class="row-text">
+          <span class="row-title">固定展开面板</span>
+          <span class="row-desc">关闭时默认收起为刻度条，悬停展开</span>
+        </span>
+        <input type="checkbox" class="switch" data-key="pinned" />
+      </label>
+
+      <label class="row">
+        <span class="row-text">
+          <span class="row-title">显示问题序号</span>
+          <span class="row-desc">在每条问题前显示对话轮次编号</span>
+        </span>
+        <input type="checkbox" class="switch" data-key="showIndex" />
+      </label>
+
+      <label class="row">
+        <span class="row-text">
+          <span class="row-title">显示顶部快捷条</span>
+          <span class="row-desc">展开时显示计数、首尾跳转与固定按钮</span>
+        </span>
+        <input type="checkbox" class="switch" data-key="showToolbar" />
+      </label>
+
+      <label class="row">
+        <span class="row-text">
+          <span class="row-title">永久隐藏原生滚动条提示</span>
+          <span class="row-desc">关闭时与右侧导航自动互斥（右侧导航优先）</span>
+        </span>
+        <input type="checkbox" class="switch" data-key="hideNativeScrollPill" />
+      </label>
+
+      <label class="row">
+        <span class="row-text">
+          <span class="row-title">窄屏自适应与自动隐藏</span>
+          <span class="row-desc">页面变窄时自动缩放导航，过窄时自动隐藏</span>
+        </span>
+        <input type="checkbox" class="switch" data-key="responsiveNarrow" />
+      </label>
+
+      <label class="row">
+        <span class="row-text">
+          <span class="row-title">紧凑行高</span>
+          <span class="row-desc">适合超长对话，一屏容纳更多问题</span>
+        </span>
+        <input type="checkbox" class="switch" data-key="compact" />
+      </label>
+    </section>
+
+    <footer class="footer">
+      <span>设置将自动同步并实时生效</span>
+    </footer>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

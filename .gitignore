@@ -1,0 +1,10 @@
+# Local DOM reference dumps (contains personal chat data)
+cankao/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/

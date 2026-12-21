@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Better Gemini Chat - 右侧问题快速定位导航",
+  "short_name": "Gemini Nav",
+  "version": "1.0.0",
+  "description": "仿照 DeepSeek 右侧问题快速定位导航交互，采用 Gemini 原生风格 UI，支持长对话一键跳转与滚动高亮同步。",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://gemini.google.com/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Better Gemini Chat 设置",
+    "default_popup": "src/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "src/content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
