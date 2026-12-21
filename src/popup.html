@@ -27,6 +27,17 @@
         <input type="checkbox" class="switch" data-key="enabled" />
       </label>
 
+      <div class="mode-block">
+        <div class="row-text">
+          <span class="row-title">右侧导航形态（二选一）</span>
+          <span class="row-desc" id="mode-desc">缩略图替换细滚动条，悬停缩略图唤起问题导航</span>
+        </div>
+        <div class="segmented" role="radiogroup" aria-label="右侧导航形态">
+          <button type="button" class="seg-btn" role="radio" data-mode="ticks" aria-checked="false">刻度导航栏</button>
+          <button type="button" class="seg-btn" role="radio" data-mode="minimap" aria-checked="true">缩略图滚动条</button>
+        </div>
+      </div>
+
       <label class="row">
         <span class="row-text">
           <span class="row-title">自动加载全部历史</span>
@@ -67,10 +78,30 @@
         <input type="checkbox" class="switch" data-key="showToolbar" />
       </label>
 
+      <div class="range-block">
+        <div class="range-header">
+          <div class="row-text">
+            <span class="row-title">拖动缩略图时导航不透明度</span>
+            <span class="row-desc">0% 全透明 · 100% 完全不透明</span>
+          </div>
+          <span class="range-value" id="drag-opacity-val">0%</span>
+        </div>
+        <input
+          type="range"
+          class="slider"
+          min="0"
+          max="100"
+          step="1"
+          value="0"
+          data-range-key="minimapDragOpacity"
+          aria-label="拖动缩略图时导航不透明度"
+        />
+      </div>
+
       <label class="row">
         <span class="row-text">
-          <span class="row-title">永久隐藏原生滚动条提示</span>
-          <span class="row-desc">关闭时与右侧导航自动互斥（右侧导航优先）</span>
+          <span class="row-title">隐藏滚动条提示</span>
+          <span class="row-desc">同时隐藏原生滚动气泡与缩略图拖动提示</span>
         </span>
         <input type="checkbox" class="switch" data-key="hideNativeScrollPill" />
       </label>

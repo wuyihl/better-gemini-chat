@@ -15,6 +15,8 @@
     instantJump: false,
     hideNativeScrollPill: false,
     responsiveNarrow: true,
+    minimapScrollbar: true,
+    minimapDragOpacity: 0,
   };
 
   const HOST_ID = 'bgc-gemini-nav-host';
@@ -30,6 +32,7 @@
     scrollerBound: null,
     expanded: false,
     isHoveringNav: false,
+    isHoveringMinimap: false,
     collapseTimer: null,
     scrollSpyLockUntil: 0,
     lockedIndex: -1,
@@ -60,9 +63,19 @@
     },
     isBootingHistory: false,
     hiddenByNarrow: false,
+    minimapHiddenByNarrow: false,
     bootRevealTimer: null,
     autoLoadCheckedUrl: '',
     historyFullyLoadedUrl: '',
+
+    // VS Code-style minimap scrollbar state
+    minimapSegments: [], // [{ y, h, index, text }]
+    minimapDrawTimer: null,
+    minimapLastScrollH: 0,
+    minimapLastGeomKey: '',
+    lastScrollerBoxW: 0,
+    lastScrollerBoxH: 0,
+    minimapDrag: null, // { pointerId, grabOffsetY }
   };
 
   // DOM references inside Shadow DOM
@@ -75,6 +88,10 @@
   let counterEl = null;
   let loadBtnEl = null;
   let pinBtnEl = null;
+  let minimapEl = null;
+  let minimapCanvasEl = null;
+  let minimapSliderEl = null;
+  let minimapTipEl = null;
   let rowElements = [];
 
   // ---------------------------------------------------------------------------
@@ -125,6 +142,27 @@
         opacity: 0 !important;
         visibility: hidden !important;
         pointer-events: none !important;
+      }
+
+      /* Replace Gemini's original thin scrollbar when VS Code-style minimap scrollbar is enabled */
+      html[data-bgc-minimap="true"] infinite-scroller.chat-history {
+        scrollbar-width: none !important;
+      }
+      html[data-bgc-minimap="true"] infinite-scroller.chat-history::-webkit-scrollbar {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+      }
+      html[data-bgc-minimap="true"] .turn-navigation-pill {
+        display: none !important;
+        opacity: 0 !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+      /* When user disables narrow auto-hide, reserve right padding so minimap never covers questions */
+      html[data-bgc-minimap="true"][data-bgc-minimap-pad="true"] infinite-scroller.chat-history {
+        padding-inline-end: var(--bgc-minimap-pad-w, 48px) !important;
+        box-sizing: border-box !important;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -232,7 +270,8 @@
       pointer-events: none;
       opacity: 1;
       transition:
-        opacity 240ms var(--bgc-ease),
+        opacity 220ms var(--bgc-ease),
+        transform 220ms var(--bgc-ease),
         width 180ms var(--bgc-ease),
         right 160ms var(--bgc-ease);
       user-select: none;
@@ -243,6 +282,44 @@
       opacity: 0;
       visibility: hidden;
       pointer-events: none !important;
+    }
+
+    /* Exclusive minimap mode: hide tick rail at rest; open floating card beside minimap on hover */
+    :host([data-minimap-active="true"]) .bgc-nav {
+      padding-right: 10px;
+      width: calc(var(--bgc-panel-w) + 10px);
+    }
+
+    :host([data-minimap-active="true"]) .bgc-nav:not(.is-expanded) {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none !important;
+      transform: translateY(-50%) translateX(8px);
+    }
+
+    :host([data-minimap-active="true"]) .bgc-nav.is-expanded {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translateY(-50%) translateX(0);
+    }
+
+    :host([data-minimap-active="true"]) .bgc-nav.is-expanded.is-minimap-dragging {
+      opacity: var(--bgc-drag-opacity, 0);
+      pointer-events: none;
+    }
+
+    :host([data-minimap-active="true"]) .bgc-hit-rail,
+    :host([data-minimap-active="true"]) .bgc-tick-col {
+      display: none;
+    }
+
+    :host([data-minimap-active="true"]) .bgc-toolbar-wrap {
+      right: 10px;
+    }
+
+    :host([data-minimap-active="true"]) .bgc-label-wrap {
+      padding-right: 4px;
     }
 
     /* Yield ticks visually when collapsed and Gemini's .turn-navigation-pill is active,
@@ -562,6 +639,134 @@
       outline: 2px solid var(--bgc-accent);
       outline-offset: -2px;
     }
+
+    /* -----------------------------------------------------------------------
+     * VS Code-style Minimap Scrollbar
+     * ----------------------------------------------------------------------- */
+    .bgc-minimap {
+      position: fixed;
+      top: 8px;
+      right: 2px;
+      width: 56px;
+      height: calc(100vh - 16px);
+      border-radius: 10px;
+      overflow: hidden;
+      pointer-events: auto;
+      user-select: none;
+      touch-action: none;
+      cursor: pointer;
+      opacity: 0.88;
+      background: rgba(30, 31, 32, 0.34);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition:
+        opacity 200ms var(--bgc-ease),
+        background-color 180ms ease,
+        width 180ms var(--bgc-ease);
+    }
+
+    :host([data-theme="light"]) .bgc-minimap {
+      background: rgba(240, 244, 249, 0.62);
+      border: 1px solid rgba(31, 31, 31, 0.08);
+    }
+
+    .bgc-minimap:hover,
+    .bgc-minimap.is-dragging {
+      opacity: 1;
+      background: rgba(30, 31, 32, 0.68);
+    }
+
+    :host([data-theme="light"]) .bgc-minimap:hover,
+    :host([data-theme="light"]) .bgc-minimap.is-dragging {
+      background: rgba(248, 250, 253, 0.92);
+    }
+
+    .bgc-minimap.is-hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none !important;
+    }
+
+    .bgc-minimap-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    .bgc-minimap-slider {
+      position: absolute;
+      top: 0;
+      left: 2px;
+      right: 2px;
+      height: 48px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+      pointer-events: none;
+      will-change: transform, height;
+      transition: background-color 140ms ease, border-color 140ms ease;
+    }
+
+    :host([data-theme="light"]) .bgc-minimap-slider {
+      background: rgba(11, 87, 208, 0.1);
+      border: 1px solid rgba(11, 87, 208, 0.24);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    }
+
+    .bgc-minimap:hover .bgc-minimap-slider {
+      background: rgba(255, 255, 255, 0.18);
+      border-color: rgba(168, 199, 250, 0.45);
+    }
+
+    :host([data-theme="light"]) .bgc-minimap:hover .bgc-minimap-slider {
+      background: rgba(11, 87, 208, 0.15);
+      border-color: rgba(11, 87, 208, 0.36);
+    }
+
+    .bgc-minimap.is-dragging .bgc-minimap-slider {
+      background: rgba(168, 199, 250, 0.24);
+      border-color: rgba(168, 199, 250, 0.65);
+    }
+
+    :host([data-theme="light"]) .bgc-minimap.is-dragging .bgc-minimap-slider {
+      background: rgba(11, 87, 208, 0.2);
+      border-color: rgba(11, 87, 208, 0.52);
+    }
+
+    .bgc-minimap-tip {
+      position: fixed;
+      top: 0;
+      right: 72px;
+      max-width: 240px;
+      padding: 5px 10px;
+      border-radius: 10px;
+      background: var(--bgc-surface);
+      border: 1px solid var(--bgc-border);
+      box-shadow: var(--bgc-shadow);
+      color: var(--bgc-text);
+      font-size: 12px;
+      line-height: 1.35;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(-50%) translateX(4px);
+      transition: opacity 130ms var(--bgc-ease), transform 130ms var(--bgc-ease);
+      z-index: 960;
+    }
+
+    .bgc-minimap-tip.is-visible {
+      opacity: 1;
+      transform: translateY(-50%) translateX(0);
+    }
+
+    :host([data-hide-scroll-tip="true"]) .bgc-minimap-tip {
+      display: none !important;
+    }
   `;
 
   // ---------------------------------------------------------------------------
@@ -604,6 +809,7 @@
     if (!hostEl) return;
     const isDark = detectDarkTheme();
     hostEl.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    scheduleMinimapDraw(40);
   }
 
   // ---------------------------------------------------------------------------
@@ -923,11 +1129,95 @@
     navEl.append(toolbarWrap, cardEl);
     shadowRoot.appendChild(navEl);
 
+    // VS Code-style minimap scrollbar
+    minimapEl = document.createElement('div');
+    minimapEl.className = 'bgc-minimap is-hidden';
+    minimapEl.setAttribute('role', 'scrollbar');
+    minimapEl.setAttribute('aria-orientation', 'vertical');
+    minimapEl.setAttribute('aria-label', '对话缩略图滚动条');
+
+    minimapCanvasEl = document.createElement('canvas');
+    minimapCanvasEl.className = 'bgc-minimap-canvas';
+
+    minimapSliderEl = document.createElement('div');
+    minimapSliderEl.className = 'bgc-minimap-slider';
+
+    minimapEl.append(minimapCanvasEl, minimapSliderEl);
+
+    minimapTipEl = document.createElement('div');
+    minimapTipEl.className = 'bgc-minimap-tip';
+
+    shadowRoot.append(minimapEl, minimapTipEl);
+
+    minimapEl.addEventListener('mouseenter', handleMinimapEnter);
+    minimapEl.addEventListener('mouseleave', handleMinimapLeave);
+    minimapEl.addEventListener('pointerdown', handleMinimapPointerDown);
+    minimapEl.addEventListener('pointermove', handleMinimapPointerMove);
+    minimapEl.addEventListener('pointerup', handleMinimapPointerUp);
+    minimapEl.addEventListener('pointercancel', handleMinimapPointerUp);
+    minimapEl.addEventListener('pointerleave', handleMinimapPointerLeave);
+    minimapEl.addEventListener('wheel', handleMinimapWheel, { passive: false });
+
     navEl.addEventListener('mouseenter', handleNavEnter);
     navEl.addEventListener('mouseleave', handleNavLeave);
+    navEl.addEventListener('wheel', handleNavWheel, { passive: false });
 
     applyTheme();
     applySettingsToUI();
+  }
+
+  function normalizeWheelDeltaY(e, scroller) {
+    if (e.deltaMode === 1) return e.deltaY * 32;
+    if (e.deltaMode === 2) return e.deltaY * (scroller ? scroller.clientHeight : window.innerHeight);
+    return e.deltaY;
+  }
+
+  function handleNavWheel(e) {
+    if (!e.deltaY) return;
+    const scroller = state.scroller;
+    if (!scroller || !scroller.isConnected) return;
+
+    const deltaY = normalizeWheelDeltaY(e, scroller);
+
+    // Let the nav list scroll itself only when pointer is inside .bgc-scroll
+    // and the list still has room to scroll in that direction; otherwise pass
+    // the wheel straight through to Gemini's main conversation scroller.
+    const inScrollList =
+      scrollEl &&
+      ((e.composedPath && e.composedPath().includes(scrollEl)) ||
+        (e.target && scrollEl.contains(e.target)));
+
+    if (inScrollList && state.expanded) {
+      const maxNavScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
+      if (maxNavScroll > 2) {
+        const canScrollUp = deltaY < 0 && scrollEl.scrollTop > 0;
+        const canScrollDown = deltaY > 0 && scrollEl.scrollTop < maxNavScroll - 1;
+        if (canScrollUp || canScrollDown) {
+          return; // Native scroll on .bgc-scroll handles it
+        }
+      }
+    }
+
+    e.preventDefault();
+    if (state.jumpJob) cancelJumpJob();
+    if (state.historyLoad.active) cancelHistoryLoad();
+    scroller.scrollTop += deltaY;
+    updateMinimapSlider();
+  }
+
+  function scheduleCollapseCheck() {
+    if (state.settings.pinned || state.minimapDrag) return;
+    clearTimeout(state.collapseTimer);
+    state.collapseTimer = setTimeout(() => {
+      if (
+        !state.isHoveringNav &&
+        !state.isHoveringMinimap &&
+        !state.settings.pinned &&
+        !state.minimapDrag
+      ) {
+        setExpanded(false);
+      }
+    }, 160);
   }
 
   function handleNavEnter() {
@@ -938,13 +1228,20 @@
 
   function handleNavLeave() {
     state.isHoveringNav = false;
-    if (state.settings.pinned) return;
+    scheduleCollapseCheck();
+  }
+
+  function handleMinimapEnter() {
+    state.isHoveringMinimap = true;
     clearTimeout(state.collapseTimer);
-    state.collapseTimer = setTimeout(() => {
-      if (!state.isHoveringNav && !state.settings.pinned) {
-        setExpanded(false);
-      }
-    }, 160);
+    if (!state.minimapDrag && isMinimapActive()) {
+      setExpanded(true);
+    }
+  }
+
+  function handleMinimapLeave() {
+    state.isHoveringMinimap = false;
+    scheduleCollapseCheck();
   }
 
   function isNativePillPopupOpen(pill) {
@@ -1066,12 +1363,19 @@
 
   function applySettingsToUI() {
     if (!hostEl || !navEl) return;
+    const hideScrollTip = Boolean(state.settings.hideNativeScrollPill);
+    const rawDragOp = Number(state.settings.minimapDragOpacity);
+    const dragOp = Number.isFinite(rawDragOp) ? Math.max(0, Math.min(100, rawDragOp)) : 0;
     hostEl.setAttribute('data-show-index', String(Boolean(state.settings.showIndex)));
     hostEl.setAttribute('data-compact', String(Boolean(state.settings.compact)));
+    hostEl.setAttribute('data-hide-scroll-tip', String(hideScrollTip));
+    hostEl.style.setProperty('--bgc-drag-opacity', (dragOp / 100).toFixed(2));
     navEl.setAttribute('data-show-toolbar', String(Boolean(state.settings.showToolbar)));
+    if (hideScrollTip && minimapTipEl) {
+      minimapTipEl.classList.remove('is-visible');
+    }
     if (document.documentElement) {
-      const shouldHideNativePill =
-        Boolean(state.settings.enabled) && Boolean(state.settings.hideNativeScrollPill);
+      const shouldHideNativePill = Boolean(state.settings.enabled) && hideScrollTip;
       if (shouldHideNativePill) {
         document.documentElement.setAttribute('data-bgc-hide-native-pill', 'true');
       } else {
@@ -1093,6 +1397,422 @@
   }
 
   // ---------------------------------------------------------------------------
+  // VS Code-style Minimap Scrollbar (proportional turns + alternating answer colors)
+  // ---------------------------------------------------------------------------
+  function isMinimapActive() {
+    return (
+      Boolean(state.settings.enabled) &&
+      Boolean(state.settings.minimapScrollbar) &&
+      !state.hiddenByNarrow &&
+      !state.minimapHiddenByNarrow &&
+      !state.isBootingHistory &&
+      state.items.length > 0 &&
+      Boolean(state.scroller && state.scroller.isConnected)
+    );
+  }
+
+  function syncMinimapPageAttr(active, reservePadW = 0) {
+    const root = document.documentElement;
+    if (!root) return;
+    if (active) {
+      if (root.getAttribute('data-bgc-minimap') !== 'true') {
+        root.setAttribute('data-bgc-minimap', 'true');
+      }
+      if (reservePadW > 0) {
+        const px = `${Math.round(reservePadW)}px`;
+        if (root.getAttribute('data-bgc-minimap-pad') !== 'true') {
+          root.setAttribute('data-bgc-minimap-pad', 'true');
+        }
+        if (root.style.getPropertyValue('--bgc-minimap-pad-w') !== px) {
+          root.style.setProperty('--bgc-minimap-pad-w', px);
+        }
+      } else {
+        if (root.hasAttribute('data-bgc-minimap-pad')) {
+          root.removeAttribute('data-bgc-minimap-pad');
+        }
+        if (root.style.getPropertyValue('--bgc-minimap-pad-w')) {
+          root.style.removeProperty('--bgc-minimap-pad-w');
+        }
+      }
+    } else {
+      if (root.hasAttribute('data-bgc-minimap')) {
+        root.removeAttribute('data-bgc-minimap');
+      }
+      if (root.hasAttribute('data-bgc-minimap-pad')) {
+        root.removeAttribute('data-bgc-minimap-pad');
+      }
+      if (root.style.getPropertyValue('--bgc-minimap-pad-w')) {
+        root.style.removeProperty('--bgc-minimap-pad-w');
+      }
+    }
+  }
+
+  function updateMinimapSlider() {
+    if (!minimapEl || !minimapSliderEl) return;
+    const scroller = state.scroller;
+    if (!scroller || !scroller.isConnected || minimapEl.classList.contains('is-hidden')) return;
+
+    const trackH = minimapEl.clientHeight;
+    if (trackH <= 0) return;
+
+    const scrollH = Math.max(1, scroller.scrollHeight);
+    const clientH = Math.max(1, scroller.clientHeight);
+    const maxScroll = Math.max(0, scrollH - clientH);
+
+    const sliderH =
+      maxScroll <= 1
+        ? trackH
+        : Math.max(24, Math.min(trackH, Math.round((clientH / scrollH) * trackH)));
+    const maxSliderTop = Math.max(0, trackH - sliderH);
+    const ratio = maxScroll > 0 ? scroller.scrollTop / maxScroll : 0;
+    const sliderTop = Math.round(Math.max(0, Math.min(1, ratio)) * maxSliderTop);
+
+    minimapSliderEl.style.height = `${sliderH}px`;
+    minimapSliderEl.style.transform = `translateY(${sliderTop}px)`;
+  }
+
+  function scheduleMinimapDraw(delay = 140) {
+    if (!isMinimapActive()) return;
+    clearTimeout(state.minimapDrawTimer);
+    state.minimapDrawTimer = setTimeout(renderMinimapCanvas, delay);
+  }
+
+  function renderMinimapCanvas() {
+    state.minimapDrawTimer = null;
+    if (!minimapEl || !minimapCanvasEl) return;
+    const scroller = state.scroller;
+    if (!isMinimapActive() || !scroller || !scroller.isConnected) {
+      state.minimapSegments = [];
+      return;
+    }
+
+    const cssW = minimapEl.clientWidth;
+    const cssH = minimapEl.clientHeight;
+    if (cssW <= 0 || cssH <= 0) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (minimapCanvasEl.width !== targetW || minimapCanvasEl.height !== targetH) {
+      minimapCanvasEl.width = targetW;
+      minimapCanvasEl.height = targetH;
+    }
+
+    const ctx = minimapCanvasEl.getContext('2d');
+    if (!ctx) return;
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const scrollerRect = scroller.getBoundingClientRect();
+    const scrollTop = scroller.scrollTop;
+    const totalH = Math.max(scroller.scrollHeight, scroller.clientHeight, 1);
+    state.minimapLastScrollH = totalH;
+
+    const isDark = detectDarkTheme();
+    const palette = isDark
+      ? {
+          queryFill: 'rgba(232, 234, 237, 0.72)',
+          querySoft: 'rgba(232, 234, 237, 0.36)',
+          skeleton: 'rgba(255, 255, 255, 0.11)',
+          answers: [
+            {
+              // Even turns: Gemini Blue
+              band: 'rgba(138, 180, 248, 0.13)',
+              rail: 'rgba(138, 180, 248, 0.88)',
+              line: 'rgba(138, 180, 248, 0.58)',
+              code: 'rgba(138, 180, 248, 0.26)',
+            },
+            {
+              // Odd turns: Material Emerald / Teal
+              band: 'rgba(129, 201, 149, 0.13)',
+              rail: 'rgba(129, 201, 149, 0.88)',
+              line: 'rgba(129, 201, 149, 0.58)',
+              code: 'rgba(129, 201, 149, 0.26)',
+            },
+          ],
+        }
+      : {
+          queryFill: 'rgba(31, 31, 31, 0.52)',
+          querySoft: 'rgba(31, 31, 31, 0.24)',
+          skeleton: 'rgba(31, 31, 31, 0.08)',
+          answers: [
+            {
+              // Even turns: Google Blue
+              band: 'rgba(26, 115, 232, 0.1)',
+              rail: 'rgba(26, 115, 232, 0.82)',
+              line: 'rgba(26, 115, 232, 0.5)',
+              code: 'rgba(26, 115, 232, 0.22)',
+            },
+            {
+              // Odd turns: Google Teal / Emerald
+              band: 'rgba(13, 148, 136, 0.1)',
+              rail: 'rgba(13, 148, 136, 0.82)',
+              line: 'rgba(13, 148, 136, 0.5)',
+              code: 'rgba(13, 148, 136, 0.22)',
+            },
+          ],
+        };
+
+    const padX = 5;
+    const innerW = Math.max(8, cssW - padX * 2);
+    const toY = (docY) => (docY / totalH) * cssH;
+
+    // 1. Draw unloaded skeleton placeholders if any exist
+    const skeletons = getSkeletonTurns(scroller);
+    ctx.fillStyle = palette.skeleton;
+    for (const sk of skeletons) {
+      const r = sk.getBoundingClientRect();
+      if (r.height <= 0) continue;
+      const y = toY(scrollTop + (r.top - scrollerRect.top));
+      const h = Math.max(2, (r.height / totalH) * cssH);
+      ctx.fillRect(padX, y + 0.5, innerW, Math.max(1.5, h - 1));
+    }
+
+    // 2. Draw each Q&A turn proportionally with alternating answer colors
+    const segments = [];
+    const widthPattern = [0.88, 0.94, 0.76, 0.91, 0.62, 0.85, 0.92, 0.54];
+
+    for (let i = 0; i < state.items.length; i++) {
+      const item = state.items[i];
+      const qEl = item.el;
+      if (!qEl || !qEl.isConnected) continue;
+
+      const turnContainer = qEl.closest('.conversation-container');
+      const rEl = turnContainer ? turnContainer.querySelector('model-response') : null;
+
+      const qRect = qEl.getBoundingClientRect();
+      const qDocTop = scrollTop + (qRect.top - scrollerRect.top);
+      const qY = toY(qDocTop);
+      const qH = Math.max(2.5, (qRect.height / totalH) * cssH);
+
+      let turnTopY = qY;
+      let turnBottomY = qY + qH;
+
+      // Draw miniature right-aligned user prompt pill (matches Gemini's right-aligned prompt bubble)
+      const qPillW = Math.max(10, Math.min(innerW * 0.68, innerW * (0.34 + Math.min(item.text.length, 60) / 140)));
+      const qPillX = cssW - padX - qPillW;
+      const qPillH = Math.min(Math.max(2.5, qH), 8);
+      ctx.fillStyle = palette.queryFill;
+      ctx.fillRect(qPillX, qY + 0.5, qPillW, Math.min(2.5, qPillH));
+      if (qPillH > 4.5) {
+        ctx.fillStyle = palette.querySoft;
+        ctx.fillRect(qPillX + qPillW * 0.2, qY + 4, qPillW * 0.8, 1.5);
+      }
+
+      // Draw model-response with alternating turn colors
+      if (rEl && rEl.isConnected) {
+        const rRect = rEl.getBoundingClientRect();
+        if (rRect.height > 0) {
+          const rDocTop = scrollTop + (rRect.top - scrollerRect.top);
+          const rY = toY(rDocTop);
+          const rH = Math.max(3, (rRect.height / totalH) * cssH);
+          const color = palette.answers[i % 2];
+
+          turnTopY = Math.min(turnTopY, rY);
+          turnBottomY = Math.max(turnBottomY, rY + rH);
+
+          // Tinted turn band + crisp left color accent rail (makes adjacent answers unmistakably distinct)
+          ctx.fillStyle = color.band;
+          ctx.fillRect(2, rY, cssW - 4, Math.max(2, rH - 1));
+
+          ctx.fillStyle = color.rail;
+          ctx.fillRect(2, rY, 2.5, Math.max(2, rH - 1));
+
+          // Draw miniature schematic code blocks & content lines inside response
+          const contentX = padX + 2;
+          const contentW = Math.max(6, innerW - 2);
+          const codeBlocks = rEl.querySelectorAll('pre, code-block');
+          const codeRanges = [];
+          for (let c = 0; c < Math.min(codeBlocks.length, 10); c++) {
+            const cbRect = codeBlocks[c].getBoundingClientRect();
+            if (cbRect.height > 12) {
+              const cy = toY(scrollTop + (cbRect.top - scrollerRect.top));
+              const ch = Math.max(2.5, (cbRect.height / totalH) * cssH);
+              codeRanges.push([cy, cy + ch]);
+              ctx.fillStyle = color.code;
+              ctx.fillRect(contentX, cy, contentW * 0.94, Math.max(2, ch - 0.5));
+            }
+          }
+
+          if (rH >= 5) {
+            ctx.fillStyle = color.line;
+            const step = 3.2;
+            const endY = rY + rH - 2;
+            let lineIdx = i * 3;
+            for (let ly = rY + 1.5; ly < endY; ly += step) {
+              const inCode = codeRanges.some(([s, e]) => ly >= s && ly <= e);
+              const wRatio = inCode
+                ? 0.45 + ((lineIdx * 17) % 42) / 100
+                : widthPattern[lineIdx % widthPattern.length];
+              ctx.fillRect(contentX, ly, Math.max(4, contentW * wRatio), 1.4);
+              lineIdx += 1;
+            }
+          }
+        }
+      } else if (turnContainer) {
+        const tRect = turnContainer.getBoundingClientRect();
+        if (tRect.height > qRect.height + 10) {
+          const rY = qY + qH + 1;
+          const rH = Math.max(3, ((tRect.height - qRect.height) / totalH) * cssH);
+          const color = palette.answers[i % 2];
+          turnBottomY = Math.max(turnBottomY, rY + rH);
+          ctx.fillStyle = color.band;
+          ctx.fillRect(2, rY, cssW - 4, Math.max(2, rH - 1));
+          ctx.fillStyle = color.rail;
+          ctx.fillRect(2, rY, 2.5, Math.max(2, rH - 1));
+        }
+      }
+
+      segments.push({
+        y: turnTopY,
+        h: Math.max(6, turnBottomY - turnTopY),
+        index: i,
+        text: item.text,
+      });
+    }
+
+    ctx.restore();
+    state.minimapSegments = segments;
+    updateMinimapSlider();
+  }
+
+  function scrubScrollerToMinimapY(clientY, grabOffsetY = null) {
+    const scroller = state.scroller;
+    if (!scroller || !scroller.isConnected || !minimapEl || !minimapSliderEl) return;
+
+    const mapRect = minimapEl.getBoundingClientRect();
+    const trackH = mapRect.height;
+    const sliderH = minimapSliderEl.offsetHeight || 24;
+    const maxSliderTop = Math.max(1, trackH - sliderH);
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (maxScroll <= 0) return;
+
+    const localY = clientY - mapRect.top;
+    const desiredSliderTop =
+      grabOffsetY !== null ? localY - grabOffsetY : localY - sliderH / 2;
+    const ratio = Math.max(0, Math.min(1, desiredSliderTop / maxSliderTop));
+
+    scroller.scrollTop = Math.round(ratio * maxScroll);
+    updateMinimapSlider();
+  }
+
+  function updateMinimapHoverTip(clientY) {
+    if (!minimapTipEl || !minimapEl) return;
+    if (state.settings.hideNativeScrollPill || state.minimapSegments.length === 0) {
+      minimapTipEl.classList.remove('is-visible');
+      return;
+    }
+    const mapRect = minimapEl.getBoundingClientRect();
+    const localY = clientY - mapRect.top;
+
+    // Find the turn segment containing localY (or nearest)
+    let matched = null;
+    for (const seg of state.minimapSegments) {
+      if (localY >= seg.y - 2 && localY <= seg.y + seg.h + 2) {
+        matched = seg;
+        break;
+      }
+    }
+    if (!matched) {
+      let bestDist = Infinity;
+      for (const seg of state.minimapSegments) {
+        const mid = seg.y + seg.h / 2;
+        const d = Math.abs(localY - mid);
+        if (d < bestDist) {
+          bestDist = d;
+          matched = seg;
+        }
+      }
+    }
+
+    if (!matched) {
+      minimapTipEl.classList.remove('is-visible');
+      return;
+    }
+
+    minimapTipEl.textContent = `#${matched.index + 1} · ${matched.text}`;
+    const clampedY = Math.max(mapRect.top + 18, Math.min(mapRect.bottom - 18, clientY));
+    minimapTipEl.style.top = `${Math.round(clampedY)}px`;
+    minimapTipEl.style.right = `${Math.round(window.innerWidth - mapRect.left + 8)}px`;
+    minimapTipEl.classList.add('is-visible');
+  }
+
+  function handleMinimapPointerDown(e) {
+    if (e.button !== 0 || !minimapEl || !minimapSliderEl) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (state.jumpJob) cancelJumpJob();
+    if (state.historyLoad.active) cancelHistoryLoad();
+
+    const sliderRect = minimapSliderEl.getBoundingClientRect();
+    const hitSlider = e.clientY >= sliderRect.top && e.clientY <= sliderRect.bottom;
+    const grabOffsetY = hitSlider ? e.clientY - sliderRect.top : sliderRect.height / 2;
+
+    state.minimapDrag = { pointerId: e.pointerId, grabOffsetY };
+    minimapEl.classList.add('is-dragging');
+    // Keep nav open but semi-transparent (crisp & readable, no blur) while dragging
+    clearTimeout(state.collapseTimer);
+    if (navEl) {
+      navEl.classList.add('is-minimap-dragging');
+    }
+    try {
+      minimapEl.setPointerCapture(e.pointerId);
+    } catch (_) {}
+
+    if (!hitSlider) {
+      scrubScrollerToMinimapY(e.clientY, null);
+    }
+    updateMinimapHoverTip(e.clientY);
+  }
+
+  function handleMinimapPointerMove(e) {
+    if (state.minimapDrag && state.minimapDrag.pointerId === e.pointerId) {
+      scrubScrollerToMinimapY(e.clientY, state.minimapDrag.grabOffsetY);
+      updateMinimapHoverTip(e.clientY);
+    }
+  }
+
+  function handleMinimapPointerUp(e) {
+    if (state.minimapDrag && state.minimapDrag.pointerId === e.pointerId) {
+      state.minimapDrag = null;
+      if (minimapEl) {
+        minimapEl.classList.remove('is-dragging');
+        try {
+          minimapEl.releasePointerCapture(e.pointerId);
+        } catch (_) {}
+      }
+      if (navEl) {
+        navEl.classList.remove('is-minimap-dragging');
+      }
+      if (minimapTipEl) {
+        minimapTipEl.classList.remove('is-visible');
+      }
+      if (!state.isHoveringMinimap && !state.isHoveringNav) {
+        scheduleCollapseCheck();
+      }
+    }
+  }
+
+  function handleMinimapPointerLeave() {
+    if (!state.minimapDrag && minimapTipEl) {
+      minimapTipEl.classList.remove('is-visible');
+    }
+  }
+
+  function handleMinimapWheel(e) {
+    const scroller = state.scroller;
+    if (!scroller || !scroller.isConnected) return;
+    e.preventDefault();
+    if (state.jumpJob) cancelJumpJob();
+    if (state.historyLoad.active) cancelHistoryLoad();
+    scroller.scrollTop += normalizeWheelDeltaY(e, scroller);
+    updateMinimapSlider();
+  }
+
+  // ---------------------------------------------------------------------------
   // Positioning (tracks Gemini chat scroller so Canvas / sidebars never overlap)
   // ---------------------------------------------------------------------------
   function schedulePositionUpdate() {
@@ -1103,13 +1823,61 @@
     });
   }
 
+  function getRightFreeMargin(scroller, scrollerRect) {
+    if (!scroller || !scroller.isConnected) {
+      return Math.max(0, (scrollerRect.width - 780) / 2);
+    }
+
+    // Measure the actual rendered user question bubbles (.user-query-bubble-with-background)
+    // rather than .conversation-container (which can span full scroller width in Gemini Luminous).
+    // Prefer bubbles near/inside the viewport so content-visibility: auto off-screen turns don't skew.
+    const bubbles = Array.from(
+      scroller.querySelectorAll('.user-query-bubble-with-background, .query-content')
+    );
+
+    let maxVisibleRight = 0;
+    let maxAnyRight = 0;
+
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      const el = bubbles[i];
+      const r = el.getBoundingClientRect();
+      if (r.width <= 10 || r.height <= 10 || r.right <= 0 || r.right > scrollerRect.right + 2) {
+        continue;
+      }
+      // Prefer .user-query-bubble-with-background over wider .query-content wrapper
+      if (
+        el.classList.contains('query-content') &&
+        el.querySelector('.user-query-bubble-with-background')
+      ) {
+        continue;
+      }
+
+      if (r.right > maxAnyRight) {
+        maxAnyRight = r.right;
+      }
+      if (r.bottom >= scrollerRect.top - 240 && r.top <= scrollerRect.bottom + 240) {
+        if (r.right > maxVisibleRight) {
+          maxVisibleRight = r.right;
+        }
+      }
+    }
+
+    const chosenRight = maxVisibleRight > 0 ? maxVisibleRight : maxAnyRight;
+    if (chosenRight > 0) {
+      return Math.max(0, scrollerRect.right - chosenRight);
+    }
+
+    return Math.max(0, (scrollerRect.width - 780) / 2);
+  }
+
   function updatePosition() {
     if (!navEl || !hostEl) return;
+    const viewportW = document.documentElement.clientWidth || window.innerWidth;
     const scroller = state.scroller;
     const hasScroller = Boolean(scroller && scroller.isConnected);
     const rect = hasScroller
       ? scroller.getBoundingClientRect()
-      : { top: 0, right: window.innerWidth, width: window.innerWidth, height: window.innerHeight };
+      : { top: 0, right: viewportW, width: viewportW, height: window.innerHeight };
 
     const paneW = rect.width;
     const paneH = rect.height;
@@ -1123,8 +1891,12 @@
     if (responsive) {
       if (paneW < 560 || paneH < 220) {
         state.hiddenByNarrow = true;
+        state.minimapHiddenByNarrow = true;
         hostEl.setAttribute('data-viewport-tier', 'hidden');
         navEl.classList.add('is-hidden');
+        if (minimapEl) minimapEl.classList.add('is-hidden');
+        if (minimapTipEl) minimapTipEl.classList.remove('is-visible');
+        syncMinimapPageAttr(false, 0);
         if (!prevHiddenByNarrow) {
           syncPillMutualExclusion();
         }
@@ -1159,15 +1931,91 @@
       state.settings.enabled && state.items.length > 0 && !state.isBootingHistory;
     navEl.classList.toggle('is-hidden', !shouldShow);
 
+    // Measure actual free right space outside Gemini's chat column so minimap NEVER covers user questions
+    const freeRight = hasScroller ? getRightFreeMargin(scroller, rect) : 0;
+    const wantsMinimap = shouldShow && Boolean(state.settings.minimapScrollbar) && hasScroller;
+
+    let showMinimap = false;
+    let minimapW = 56;
+    let reservePadW = 0;
+
+    if (wantsMinimap) {
+      if (responsive) {
+        // Hysteresis deadband [42px, 66px] (no tick rail beside minimap in exclusive mode!)
+        const currentlyShown = Boolean(minimapEl && !minimapEl.classList.contains('is-hidden'));
+        const shouldHideMap = currentlyShown ? freeRight < 42 : freeRight < 66;
+
+        if (shouldHideMap) {
+          state.minimapHiddenByNarrow = true;
+          showMinimap = false;
+        } else {
+          state.minimapHiddenByNarrow = false;
+          showMinimap = true;
+          // Use discrete widths derived from invariant paneW so width never jitters
+          if (paneW < 920 || freeRight < 96) {
+            minimapW = 38;
+          } else {
+            minimapW = 56;
+          }
+        }
+      } else {
+        state.minimapHiddenByNarrow = false;
+        showMinimap = true;
+        minimapW = paneW < 760 ? 38 : paneW < 980 ? 46 : 56;
+        // Derive padding strictly from invariant border-box paneW (never from freeRight!)
+        // so adding padding-inline-end can NEVER feed back into its own condition.
+        if (paneW < 920) {
+          reservePadW = minimapW + 20;
+        }
+      }
+    } else {
+      state.minimapHiddenByNarrow = false;
+    }
+
+    syncMinimapPageAttr(showMinimap, reservePadW);
+    if (showMinimap) {
+      hostEl.setAttribute('data-minimap-active', 'true');
+    } else {
+      hostEl.removeAttribute('data-minimap-active');
+    }
+
+    let minimapRightEdge = 0;
+    if (minimapEl) {
+      minimapEl.classList.toggle('is-hidden', !showMinimap);
+      if (showMinimap) {
+        const mapRight = Math.round(Math.max(2, viewportW - rect.right + 2));
+        const mapTop = Math.round(Math.max(6, rect.top + 8));
+        const mapH = Math.round(Math.max(120, rect.height - 16));
+
+        const geomKey = `${minimapW}|${mapRight}|${mapTop}|${mapH}`;
+        if (state.minimapLastGeomKey !== geomKey) {
+          state.minimapLastGeomKey = geomKey;
+          minimapEl.style.width = `${minimapW}px`;
+          minimapEl.style.right = `${mapRight}px`;
+          minimapEl.style.top = `${mapTop}px`;
+          minimapEl.style.height = `${mapH}px`;
+          scheduleMinimapDraw(40);
+        }
+
+        // Flush with minimap's left edge; .bgc-nav has 10px padding-right as seamless hover bridge
+        minimapRightEdge = mapRight + minimapW;
+      } else {
+        state.minimapLastGeomKey = '';
+        if (minimapTipEl) {
+          minimapTipEl.classList.remove('is-visible');
+        }
+      }
+    }
+
     if (prevHiddenByNarrow !== state.hiddenByNarrow) {
       syncPillMutualExclusion();
     }
 
-    const scrollbarW = hasScroller ? Math.max(0, scroller.offsetWidth - scroller.clientWidth) : 0;
-    const rightOffset = Math.max(
-      marginGap,
-      window.innerWidth - rect.right + scrollbarW + marginGap
-    );
+    const scrollbarW =
+      !showMinimap && hasScroller ? Math.max(0, scroller.offsetWidth - scroller.clientWidth) : 0;
+    const rightOffset = showMinimap
+      ? minimapRightEdge
+      : Math.max(marginGap, viewportW - rect.right + scrollbarW + marginGap);
     const centerY = rect.top + rect.height / 2;
     const maxH = Math.max(120, Math.min(rect.height - 116, window.innerHeight * 0.62));
 
@@ -1184,6 +2032,10 @@
       !state.isBootingHistory &&
       !state.hiddenByNarrow;
     navEl.classList.toggle('is-hidden', !shouldShow);
+    if (!shouldShow && minimapEl) {
+      minimapEl.classList.add('is-hidden');
+      syncMinimapPageAttr(false);
+    }
     if (state.settings.enabled && state.items.length > 0 && !state.isBootingHistory) {
       schedulePositionUpdate();
     }
@@ -1851,6 +2703,14 @@
   }
 
   function onScrollerScroll() {
+    updateMinimapSlider();
+    if (
+      state.scroller &&
+      Math.abs(state.scroller.scrollHeight - state.minimapLastScrollH) > 40
+    ) {
+      scheduleMinimapDraw(180);
+    }
+
     // While closed-loop jump is in progress, postpone settle verification until scrolling pauses
     if (state.jumpJob) {
       scheduleJumpVerify(150);
@@ -1916,7 +2776,12 @@
         state.resizeObserver.unobserve(state.observedScroller);
       }
       if (scroller) {
-        state.resizeObserver.observe(scroller);
+        try {
+          // Observe outer border-box so toggling scrollbar/padding NEVER re-triggers ResizeObserver!
+          state.resizeObserver.observe(scroller, { box: 'border-box' });
+        } catch (_) {
+          state.resizeObserver.observe(scroller);
+        }
         state.observedScroller = scroller;
       } else {
         state.observedScroller = null;
@@ -2001,6 +2866,7 @@
     schedulePositionUpdate();
     observeNativePills();
     syncPillMutualExclusion();
+    scheduleMinimapDraw(120);
     maybeAutoLoadHistory();
   }
 
@@ -2022,6 +2888,9 @@
         target.closest &&
         target.closest('model-response, message-content, code-block')
       ) {
+        if (!state.minimapDrawTimer && isMinimapActive()) {
+          scheduleMinimapDraw(320);
+        }
         continue;
       }
       if (
@@ -2075,6 +2944,20 @@
 
   function setupObservers() {
     state.resizeObserver = new ResizeObserver(() => {
+      const scroller = state.scroller;
+      if (scroller && scroller.isConnected) {
+        const r = scroller.getBoundingClientRect();
+        const bw = Math.round(r.width);
+        const bh = Math.round(r.height);
+        if (
+          Math.abs(bw - state.lastScrollerBoxW) < 2 &&
+          Math.abs(bh - state.lastScrollerBoxH) < 2
+        ) {
+          return;
+        }
+        state.lastScrollerBoxW = bw;
+        state.lastScrollerBoxH = bh;
+      }
       schedulePositionUpdate();
     });
 
