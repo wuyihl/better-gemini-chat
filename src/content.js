@@ -16,6 +16,7 @@
     hideNativeScrollPill: false,
     responsiveNarrow: true,
     minimapScrollbar: true,
+    minimapHoverNav: true,
     minimapDragOpacity: 0,
   };
 
@@ -304,7 +305,7 @@
       transform: translateY(-50%) translateX(0);
     }
 
-    :host([data-minimap-active="true"]) .bgc-nav.is-expanded.is-minimap-dragging {
+    :host([data-minimap-active="true"]:not([data-pinned="true"])) .bgc-nav.is-expanded.is-minimap-dragging {
       opacity: var(--bgc-drag-opacity, 0);
       pointer-events: none;
     }
@@ -1234,7 +1235,7 @@
   function handleMinimapEnter() {
     state.isHoveringMinimap = true;
     clearTimeout(state.collapseTimer);
-    if (!state.minimapDrag && isMinimapActive()) {
+    if (!state.minimapDrag && isMinimapActive() && state.settings.minimapHoverNav) {
       setExpanded(true);
     }
   }
@@ -1368,6 +1369,7 @@
     const dragOp = Number.isFinite(rawDragOp) ? Math.max(0, Math.min(100, rawDragOp)) : 0;
     hostEl.setAttribute('data-show-index', String(Boolean(state.settings.showIndex)));
     hostEl.setAttribute('data-compact', String(Boolean(state.settings.compact)));
+    hostEl.setAttribute('data-pinned', String(Boolean(state.settings.pinned)));
     hostEl.setAttribute('data-hide-scroll-tip', String(hideScrollTip));
     hostEl.style.setProperty('--bgc-drag-opacity', (dragOp / 100).toFixed(2));
     navEl.setAttribute('data-show-toolbar', String(Boolean(state.settings.showToolbar)));
@@ -1387,8 +1389,9 @@
       pinBtnEl.title = state.settings.pinned ? '取消固定（改为悬停展开）' : '固定展开面板';
     }
     if (state.settings.pinned) {
+      navEl.classList.remove('is-minimap-dragging');
       setExpanded(true);
-    } else if (!state.isHoveringNav) {
+    } else if (!state.isHoveringNav && (!state.isHoveringMinimap || !state.settings.minimapHoverNav)) {
       setExpanded(false);
     }
     updateVisibility();
@@ -1753,9 +1756,9 @@
 
     state.minimapDrag = { pointerId: e.pointerId, grabOffsetY };
     minimapEl.classList.add('is-dragging');
-    // Keep nav open but semi-transparent (crisp & readable, no blur) while dragging
+    // Keep nav open; only apply drag opacity when panel is not pinned
     clearTimeout(state.collapseTimer);
-    if (navEl) {
+    if (navEl && !state.settings.pinned) {
       navEl.classList.add('is-minimap-dragging');
     }
     try {
@@ -1771,6 +1774,9 @@
   function handleMinimapPointerMove(e) {
     if (state.minimapDrag && state.minimapDrag.pointerId === e.pointerId) {
       scrubScrollerToMinimapY(e.clientY, state.minimapDrag.grabOffsetY);
+      updateMinimapHoverTip(e.clientY);
+    } else if (!state.expanded && !state.settings.minimapHoverNav) {
+      // When hover-to-open nav is disabled, show the lightweight scroll tip on hover (unless tips are hidden)
       updateMinimapHoverTip(e.clientY);
     }
   }

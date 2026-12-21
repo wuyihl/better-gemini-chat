@@ -12,6 +12,7 @@
     hideNativeScrollPill: false,
     responsiveNarrow: true,
     minimapScrollbar: true,
+    minimapHoverNav: true,
     minimapDragOpacity: 0,
   };
 
